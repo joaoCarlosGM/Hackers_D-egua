@@ -62,8 +62,8 @@ begin
    'class_name',c.name,
    'excluded_at',p.excluded_at,
    'score',p.score,'audited_at',p.audited_at,'score_reason',p.score_reason,
-   'time', (select row from jsonb_array_elements(public.ctf1_staff_challenge_results(r.id)) row
-             where row->>'team_id'=t.id::text limit 1),
+   'time', (select z.value from jsonb_array_elements(public.ctf1_staff_challenge_results(r.id)) as z(value)
+             where z.value->>'team_id'=t.id::text limit 1),
    'submissions',coalesce((select jsonb_agg(jsonb_build_object(
      'challenge',s.challenge_no,'accepted',s.accepted,'submitted_at',s.submitted_at)
      order by s.submitted_at,s.id)
