@@ -12,12 +12,13 @@ describe("student point calculator", () => {
     expect(screen.getByLabelText("Nota Atividade 03")).toBeTruthy();
     expect(screen.getByLabelText("Nota Atividade 04")).toBeTruthy();
     expect(screen.getAllByText("Recuperação de nota")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Exibir todas as 16 atividades" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exibir todas as 10 atividades" }));
     expect(screen.getByLabelText("Nota Atividade 05")).toBeTruthy();
-    expect(screen.getByLabelText("Nota Atividade 01")).toBeTruthy();
-    expect(screen.getByLabelText("Nota Atividade 16")).toBeTruthy();
-    expect(screen.queryByLabelText("Nota Atividade 17")).toBeNull();
-    expect(screen.queryByLabelText("Nota Atividade 18")).toBeNull();
+    expect(screen.getByLabelText("Nota Atividade 05")).toBeTruthy();
+    expect(screen.getByLabelText("Nota Módulo 2 · Atividade 1")).toBeTruthy();
+    expect(screen.getByLabelText("Nota Módulo 3 · Atividade 3")).toBeTruthy();
+    expect(screen.queryByLabelText("Nota Atividade 01")).toBeNull();
+    expect(screen.queryByLabelText("Nota Atividade 16")).toBeNull();
   });
 
   it("shows one makeup grade without adding it to the ranking automatically", () => {
@@ -31,6 +32,16 @@ describe("student point calculator", () => {
     expect(screen.queryByLabelText("Atividade substituída pela reposição")).toBeNull();
   });
 
+  it("keeps Aula 02 at eight and normalizes ten curriculum activities", () => {
+    render(<ScoreCalculator />);
+    expect(screen.getByLabelText("Nota Atividade 02").getAttribute("max")).toBe("8");
+    fireEvent.change(screen.getByLabelText("Nota Atividade 02"), { target: { value: "8" } });
+    fireEvent.change(screen.getByLabelText("Nota Atividade 03"), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText("Nota Atividade 04"), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText("Nota Atividade 05"), { target: { value: "10" } });
+    expect(screen.getByText("4 / 10")).toBeTruthy();
+    expect(screen.getByText("80", {exact:true})).toBeTruthy();
+  });
   it("validates the single makeup grade independently of other activity results", () => {
     render(<ScoreCalculator />);
     fireEvent.change(screen.getByLabelText("Nota da recuperação"), { target: { value: "11" } });
