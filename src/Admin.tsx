@@ -441,6 +441,10 @@ export default function Admin({
     const f = new FormData(form);
     await action(async () => {
       if (![1,2,3].includes(Number(draftFields.moduleNumber))) throw new Error("Selecione o módulo 1, 2 ou 3.");
+      if (!draftFields.isRecovery && [2,3].includes(Number(draftFields.moduleNumber))) {
+        const maximum=questions.reduce((sum,q)=>sum+q.points,0);
+        if(maximum!==10)throw new Error("Cada atividade regular dos Módulos 2 e 3 deve somar exatamente 10 pontos originais.");
+      }
       if (draftFields.isRecovery) {
         if (questions.length !== 20 || questions.some((q) => q.points !== 1))
           throw new Error("A recuperação exige 20 questões de um ponto interno cada (nota final sobre 10).");
@@ -830,7 +834,7 @@ export default function Admin({
                       ))}
                     </select>
                   </label>
-                  <p className="muted">Módulo 1: 6 atividades. Módulo 2: 5 atividades. Módulo 3: 5 atividades. Cada módulo tem um CTF e uma recuperação de nota.</p>
+                  <p className="muted">Novo plano curricular: Módulo 1 com 4 atividades já realizadas; Módulos 2 e 3 com 3 atividades regulares de 10 pontos cada. São 10 atividades, compondo 20% da nota final. Cada módulo mantém seu CTF e recuperação separados.</p>
                 </fieldset>
                 <fieldset>
                   <legend>Tipo de avaliação</legend>
