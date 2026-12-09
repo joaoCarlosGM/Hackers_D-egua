@@ -1,6 +1,6 @@
 import type { Rank } from "./api";
 
-/** Progressive scoring: 16 regular assessments earn at most 12.5 points each.
+/** New curriculum simulation: 10 regular assessments, max 20 points each.
  * The mean and rounded band remain informational, not pre-awarded points.
  */
 export function assessmentPointsFromRatios(ratios: number[]) {
@@ -8,9 +8,9 @@ export function assessmentPointsFromRatios(ratios: number[]) {
   const average = ratios.reduce((sum, value) => sum +
     Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0)), 0) / ratios.length;
   const band = Math.max(0, Math.min(100, Math.round(average * 20) * 5));
-  // Cada avaliação aplicada habilita 1/16 dos 200 pontos; utiliza
-  // o aproveitamento médio ARREDONDADO para faixas de 5%.
-  const points = Math.round(Math.min(200, ratios.length * band / 8) * 100) / 100;
+  // Cada uma das dez avaliações habilita 1/10 dos 200 pontos;
+  // a faixa de aproveitamento continua arredondada a múltiplos de 5%.
+  const points = Math.round(Math.min(200, ratios.length * band / 5) * 100) / 100;
   return { average, band, points };
 }
 
