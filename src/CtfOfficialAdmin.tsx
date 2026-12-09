@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { rpc, type Class } from "./api";
 import { splitCtfRounds, ctfRoundLabel } from "./ctfRoundHistory";
 import { classifyAuditCommands } from "./ctfAuditGrouping";
+import { downloadAuditPdf, type ExportRound } from "./ctfAuditPdf";
 import { calculateOfficialCtf1Total, OFFICIAL_CTF1_CAPS, type OfficialCtf1Scores } from "./ctfOfficialScoring";
 import "./ctf-official-admin.css";
 
 type Round = { id:string; title:string; state:string; mode?:"test"|"official"; assessment_kind?:"test"|"official"; class_ids?:string[]; started_at:string|null; ends_at:string|null; created_at?:string;teams?:number };
-type Team = { team_id:string; public_name:string; class_id:string; status:string; excluded_at:string|null; score:OfficialCtf1Scores|null; audited_at:string|null; last_submission:string|null; first_activity_at:string|null; last_activity_at:string|null; mission_opened_at:string|null; solved:number[]; writeups:number[]; delivered?:number[]; correct?:number[]; challenge_times?:{challenge:number;seconds:number|null;started_at:string|null;submitted_at:string;flag_accepted:boolean|null}[];total_seconds?:number|null };
+type Team = { team_id:string; public_name:string; class_id:string; status:string; excluded_at:string|null; score:OfficialCtf1Scores|null; audited_at:string|null; last_submission:string|null; first_activity_at:string|null; last_activity_at:string|null; mission_opened_at:string|null; solved:number[]; writeups:number[]; delivered?:number[]; correct?:number[]; challenge_times?:{challenge:number;seconds:number|null;started_at:string|null;submitted_at:string;flag_accepted:boolean|null}[];total_seconds?:number|null;time_source?:"completed_writeups"|"last_command"|"unavailable";last_command_at?:string|null;first_command_at?:string|null };
 type Dashboard={round:Round&{server_now:string;duration_seconds:number};teams:Team[]};
 type Audit={team_id:string;round_id:string;score:OfficialCtf1Scores|null;score_reason:string|null;audited_at:string|null;excluded_at:string|null;excluded_reason:string|null;submissions:{challenge:number;accepted:boolean;submitted_at:string}[];writeups:Record<string,Record<string,string>>;events:{at:string;kind:string;detail:unknown}[]};
 const zeroScores:OfficialCtf1Scores={mission1:0,mission2:0,mission3:0,writeup1:0,writeup2:0,writeup3:0};
@@ -37,6 +38,7 @@ export default function CtfOfficialAdmin({classes}:{classes:Class[]}){
  const [newAssessmentKind,setNewAssessmentKind]=useState<"test"|"official">("official");
  const [classId,setClassId]=useState("");
  const [busy,setBusy]=useState(false);
+ const [exportBusy,setExportBusy]=useState(false);
  const [error,setError]=useState("");
  const [notice,setNotice]=useState("");
  const [clock,setClock]=useState(Date.now());
@@ -98,7 +100,22 @@ export default function CtfOfficialAdmin({classes}:{classes:Class[]}){
   }catch(e){setError("Não foi possível descartar: "+(e as Error).message);}
   finally{setBusy(false);}
  }
- const total=useMemo(()=>{try{return calculateOfficialCtf1Total(scores);}catch{return 0;}},[scores]);
+ async function exportAuditPdf(teamId?:string,classId?:string){
+  if(!selected||exportBusy)return;
+  setExportBusy(true);setError("");setNotice("");
+  try{
+   // A single authorized RPC returns EVERY retained command for this round,
+   // including events beyond the 1000-row limit of the interactive view.
+   const report=await rpc<ExportRound>("ctf1_staff_export_round",{p_round:selected});
+   const teams=report.teams.filter(t=>(!teamId||t.team_id===teamId)&&(!classId||t.class_id===classId));
+   if(!teams.length)throw Error("Nenhuma dupla encontrada para esta seleção.");
+   const label=teamId?teams[0].public_name:(classId?teams[0].class_name:report.round.title);
+   downloadAuditPdf(report,teams,label);
+   setNotice("Relatório PDF gerado: "+teams.length+" dupla(s). Dados históricos preservados.");
+  }catch(e){setError("Não foi possível exportar auditoria: "+(e as Error).message);}
+  finally{setExportBusy(false);}
+ }
+  const total=useMemo(()=>{try{return calculateOfficialCtf1Total(scores);}catch{return 0;}},[scores]);
  async function action(work:()=>Promise<void>){
   setBusy(true);setError("");setNotice("");
   try{await work();await load();if(selected)await refresh(selected);if(selected&&teamSelected)await refreshAudit(selected,teamSelected);}
@@ -208,7 +225,21 @@ export default function CtfOfficialAdmin({classes}:{classes:Class[]}){
      {busy?"Descartando...":"Confirmar descarte definitivo"}</button>
    </div>}
   </section>}
-  {selectedRound&&<><div className="ctf-official-kpis">
+  {selectedRound&&<>
+  <section className="ctf-official-export" aria-label="Exportação de auditoria em PDF">
+   <h3>Exportar auditoria em PDF</h3>
+   <p>Relatório confidencial contendo comandos por desafio, tentativas corretas e incorretas, horários, write-ups, tempo total e pontuação. A exportação é somente leitura.</p>
+   <div className="ctf-official-export-actions">
+    {classes.filter(c=>selectedRound.teams.some(t=>t.class_id===c.id)).map(c=>
+     <button key={c.id} type="button" disabled={exportBusy} onClick={()=>void exportAuditPdf(undefined,c.id)}>
+      {exportBusy?"Gerando PDF...":"PDF completo — turma "+c.name}
+     </button>)}
+    <button type="button" disabled={exportBusy} onClick={()=>void exportAuditPdf()}>
+     PDF de toda a rodada
+    </button>
+   </div>
+  </section>
+  <div className="ctf-official-kpis">
    <div><small>Duplas na rodada</small><strong>{selectedRound.teams.filter(t=>!t.excluded_at).length}</strong></div>
    <div><small>Três desafios concluídos</small><strong>{selectedRound.teams.filter(t=>t.delivered?.length===3&&!t.excluded_at).length}</strong></div>
    <div><small>Iniciaram o laboratório</small><strong>{investigating.length}</strong><small>Atividade registrada no terminal</small></div>
@@ -234,12 +265,16 @@ export default function CtfOfficialAdmin({classes}:{classes:Class[]}){
    {selectedRound.teams.map(t=><tr key={t.team_id}>
     <td><strong>{t.public_name}</strong>{t.excluded_at&&<small> · Participação excluída</small>}</td>
     <td>{classes.find(c=>c.id===t.class_id)?.name??"—"}</td>
-    <td>{t.delivered?.length===3?"Concluído":`Desafio ${[1,2,3].find(n=>!t.delivered?.includes(n))??1}`}</td><td><strong>{t.correct?.length??0}/3</strong></td><td>{t.delivered?.length??0}/3</td><td>{duration(t.total_seconds)}</td><td>{t.mission_opened_at?"Missão lida":t.first_activity_at?"Investigando":"Aguardando"}</td>
+    <td>{t.delivered?.length===3?"Concluído":`Desafio ${[1,2,3].find(n=>!t.delivered?.includes(n))??1}`}</td><td><strong>{t.correct?.length??0}/3</strong></td><td>{t.delivered?.length??0}/3</td><td title={t.time_source==="completed_writeups"?"Tempo histórico mantido":t.time_source==="last_command"?"Primeiro ao último comando registrado":"Sem comandos suficientes"}>{duration(t.total_seconds)}{t.time_source==="last_command"&&<small> · último comando</small>}</td><td>{t.mission_opened_at?"Missão lida":t.first_activity_at?"Investigando":"Aguardando"}</td>
     <td>{t.audited_at?"Avaliada":"Pendente"}</td>
     <td><button disabled={busy} onClick={()=>{setTeamSelected(t.team_id);setAudit(null);void refreshAudit(selected,t.team_id).catch(e=>setError((e as Error).message));}}>Auditar</button></td>
    </tr>)}</tbody></table></div>
   </details>{teamSelected&&<section className="ctf-official-panel">
-   <div className="ctf-official-audit-heading"><h3>Auditoria individual</h3><button type="button" onClick={closeAudit} aria-label="Fechar auditoria individual">✕ Fechar auditoria</button></div>
+   <div className="ctf-official-audit-heading"><h3>Auditoria individual</h3>
+    <button type="button" disabled={exportBusy} onClick={()=>void exportAuditPdf(teamSelected)}>
+     {exportBusy?"Gerando...":"Exportar PDF da dupla"}
+    </button>
+    <button type="button" onClick={closeAudit} aria-label="Fechar auditoria individual">✕ Fechar auditoria</button></div>
    {!currentTeam&&<p>Selecione uma dupla para conferir entregas, write-ups e notas.</p>}
    {currentTeam&&<><h4>{currentTeam.public_name}</h4>
     <p>{currentTeam.excluded_at?"Excluída desta rodada":"Participação ativa"} · {currentTeam.correct?.length??0}/3 flags corretas · {currentTeam.delivered?.length??0}/3 desafios entregues</p>
@@ -247,7 +282,7 @@ export default function CtfOfficialAdmin({classes}:{classes:Class[]}){
      <details open><summary>Resultado por desafio e tempo</summary>
       <div className="ctf-official-table-wrap"><table><thead><tr><th>Desafio</th><th>Entrega</th><th>Flag</th><th>Tempo</th></tr></thead><tbody>
        {[1,2,3].map(n=>{const item=currentTeam.challenge_times?.find(c=>c.challenge===n);return <tr key={n}><td>Desafio {n}</td><td>{item?"Entregue":"Pendente"}</td><td>{!item?"—":item.flag_accepted===true?"Correta":item.flag_accepted===false?"Incorreta":"Não verificada"}</td><td>{duration(item?.seconds)}</td></tr>;})}
-      </tbody></table></div><p><strong>Tempo total da dupla: {duration(currentTeam.total_seconds)}</strong></p>
+      </tbody></table></div><p><strong>Tempo total da dupla: {duration(currentTeam.total_seconds)}</strong> <small>{currentTeam.time_source==="completed_writeups"?"(tempo anterior preservado)":currentTeam.time_source==="last_command"?"(entre primeiro e último comando registrado)":"(sem registro suficiente)"}</small></p>
      </details>
      <details><summary>Validação de flags e evidências</summary><div className="ctf-official-scroll">
       {audit.submissions.map((s,i)=><p key={i}>D{s.challenge}: {s.accepted?"Flag correta":"Flag incorreta"} · {new Date(s.submitted_at).toLocaleString("pt-BR")}</p>)}

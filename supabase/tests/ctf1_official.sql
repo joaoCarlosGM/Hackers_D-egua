@@ -429,4 +429,32 @@ select test_ctf1.ok(
  and x->'solved'='[]'::jsonb),
  'staff sees start and missao.txt before flags, with zero missions solved');
 
+-- Full staff export and fallback timing: existing completed times stay unchanged.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000191',true);
+select test_ctf1.ok((select count(*)>0 from jsonb_array_elements(
+  public.ctf1_staff_export_round((select v::uuid from test_ctf1.state where k='nine'))->'teams')),
+ 'staff can export all enrolled teams in a competition');
+select test_ctf1.ok((select count(*)=2 from jsonb_array_elements(
+  (select x->'events' from jsonb_array_elements(
+    public.ctf1_staff_export_round((select v::uuid from test_ctf1.state where k='nine'))->'teams') x
+   where x->'events' @> '[{"kind":"terminal_event"}]'::jsonb
+   limit 1)) e where e->>'kind'='terminal_event'),
+ 'PDF export preserves all two received terminal commands');
+select test_ctf1.ok((select count(*)>=1 from jsonb_array_elements(
+  public.ctf1_staff_challenge_results((select v::uuid from test_ctf1.state where k='nine'))) x
+ where x->>'time_source'='last_command' and (x->>'total_seconds')::integer>=0
+ and x->>'last_command_at' is not null),
+ 'unfinished team uses last recorded command for time without writing into history');
+set local role anon;
+select test_ctf1.denied($q$select public.ctf1_staff_export_round(
+ (select v::uuid from test_ctf1.state where k='nine'))$q$,
+ 'anonymous visitors cannot export private audit');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000192',true);
+select test_ctf1.denied($q$select public.ctf1_staff_export_round(
+ (select v::uuid from test_ctf1.state where k='nine'))$q$,
+ 'non-staff cannot export private audit');
+reset role;
+
 rollback;
