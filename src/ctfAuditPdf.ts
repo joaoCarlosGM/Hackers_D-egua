@@ -10,7 +10,7 @@ function safe(value:unknown):string{
  const s=String(value??"").replace(/FLAG\{[^}]*\}/gi,"[FLAG OCULTADA]")
   .replace(/-pass\s+pass:\S+/gi,"[SENHA OCULTADA]")
   .replace(/(?:password|senha|token|credential)\s*[:=]\s*\S+/gi,"[CREDENCIAL OCULTADA]")
-  .replace(/[\u0000-\u001f\u007f]/g," ");
+  .split("").map(c=>{const code=c.charCodeAt(0);return code<32||code===127?" ":c;}).join("");
  return s.length>1400?s.slice(0,1400)+" [texto limitado]":s;
 }
 function timestamp(value:string|null|undefined):string{
