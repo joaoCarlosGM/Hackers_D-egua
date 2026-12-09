@@ -7,6 +7,7 @@ type Round={id:string;title:string;state:string;mode?:string;created_at?:string}
 type Row={team_id:string;public_name:string;excluded_at:string|null;score:OfficialCtf1Scores|null;audited_at:string|null};
 type Dashboard={round:{id:string;title:string;state:string;started_at?:string|null};teams:Row[]};
 export type AuditedCtfSuggestion={roundId:string;roundTitle:string;teamId:string;teamName:string;score:number;reason:string;elapsedSeconds:number|null;scoreBreakdown:OfficialCtf1Scores};
+type Timing={team_id:string;total_seconds:number|null;official_points:number|null;time_source:string};
 type Audit={score_reason:string|null;submissions:{challenge:number;accepted:boolean;submitted_at:string}[]};
 const fields: {key:keyof OfficialCtf1Scores;label:string}[]=[
  {key:"mission1",label:"D1"},{key:"mission2",label:"D2"},{key:"mission3",label:"D3"},
@@ -15,6 +16,7 @@ const fields: {key:keyof OfficialCtf1Scores;label:string}[]=[
 export default function CtfAuditedScoresPreview({onUseSuggestion}:{onUseSuggestion?:(value:AuditedCtfSuggestion)=>void}){
  const [rounds,setRounds]=useState<Round[]>([]);
  const [roundId,setRoundId]=useState("");
+ const [timings,setTimings]=useState<Timing[]>([]);
  const [dashboard,setDashboard]=useState<Dashboard|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  const [selecting,setSelecting]=useState<string|null>(null);
@@ -32,8 +34,9 @@ export default function CtfAuditedScoresPreview({onUseSuggestion}:{onUseSuggesti
   if(!roundId){setDashboard(null);return;}
   let cancelled=false;
   setBusy(true);setError("");
-  void rpc<Dashboard>("ctf1_staff_dashboard",{p_round:roundId})
-   .then(value=>{if(!cancelled)setDashboard(value);})
+  setTimings([]);setDashboard(null);
+  void Promise.all([rpc<Dashboard>("ctf1_staff_dashboard",{p_round:roundId}),rpc<Timing[]>("ctf1_staff_challenge_results",{p_round:roundId})])
+   .then(([value,times])=>{if(!cancelled){setDashboard(value);setTimings(times);}})
    .catch(e=>{if(!cancelled)setError((e as Error).message);})
    .finally(()=>{if(!cancelled)setBusy(false);});
   return()=>{cancelled=true;};
@@ -46,11 +49,9 @@ export default function CtfAuditedScoresPreview({onUseSuggestion}:{onUseSuggesti
   try{
    const audit=await rpc<Audit>("ctf1_staff_audit_team",{p_round:roundId,p_team:t.team_id});
    const fullScore=calculateOfficialCtf1Total(t.score);
-   const successes=[1,2,3].map(n=>audit.submissions.filter(s=>s.accepted&&s.challenge===n).map(s=>Date.parse(s.submitted_at)).filter(Number.isFinite).sort((a,b)=>a-b)[0]);
-   const started=Date.parse(dashboard.round.started_at??"");
-   const last=Math.max(...successes);
-   const elapsedSeconds=Number.isFinite(started)&&successes.every(Number.isFinite)&&last>=started
-     ?Math.max(1,Math.min(3600,Math.ceil((last-started)/1000))):null;
+   const timing=(await rpc<Timing[]>("ctf1_staff_challenge_results",{p_round:roundId})).find(x=>x.team_id===t.team_id);
+   if(timing?.official_points!=null)throw new Error("Nota já lançada para esta dupla.");
+   const elapsedSeconds=timing?.total_seconds??null;
    onUseSuggestion({roundId,roundTitle:dashboard.round.title,teamId:t.team_id,teamName:t.public_name,
     score:fullScore,reason:audit.score_reason??"",elapsedSeconds,scoreBreakdown:t.score});
   }catch(e){setError((e as Error).message);}
@@ -75,17 +76,20 @@ export default function CtfAuditedScoresPreview({onUseSuggestion}:{onUseSuggesti
    <p><strong>{evaluated.length}</strong> de <strong>{list.filter(t=>!t.excluded_at).length}</strong> duplas com avaliação salva.</p>
    <div className="ctf-official-table-wrap">
     <table>
-     <thead><tr><th>Dupla</th>{fields.map(f=><th key={f.key} title={f.label.startsWith("R")?"Relatório / write-up":"Desafio"}>{f.label}</th>)}<th>Total sugerido</th><th>Situação</th><th>Lançamento</th></tr></thead>
+     <thead><tr><th>Dupla</th>{fields.map(f=><th key={f.key} title={f.label.startsWith("R")?"Relatório / write-up":"Desafio"}>{f.label}</th>)}<th>Total sugerido</th><th>Tempo</th><th>Situação</th><th>Lançamento</th></tr></thead>
      <tbody>{list.map(t=>{
       const hasScore=!!t.score&&!!t.audited_at;
+      const timing=timings.find(x=>x.team_id===t.team_id);
+      const launched=timing?.official_points!=null;
       let total:number|null=null;
       if(hasScore){try{total=calculateOfficialCtf1Total(t.score);}catch{total=null;}}
       return <tr key={t.team_id}>
        <td><strong>{t.public_name}</strong></td>
        {fields.map(f=><td key={f.key}>{hasScore?t.score?.[f.key]??"—":"—"}</td>)}
        <td><strong>{total===null?"—":total+"/200"}</strong></td>
-       <td>{t.excluded_at?"Excluída":total!==null?"Sugestão auditada":hasScore?"Nota inválida":"Pendente"}</td>
-       <td>{onUseSuggestion&&total!==null&&!t.excluded_at?<button type="button" disabled={selecting!==null||busy} onClick={()=>void useSuggestion(t)}>{selecting===t.team_id?"Carregando…":"Usar sugestão"}</button>:"—"}</td>
+       <td>{timing?.total_seconds==null?"—":`${Math.floor(timing.total_seconds/60)}:${String(timing.total_seconds%60).padStart(2,"0")}`}</td>
+       <td>{launched?<strong style={{color:"var(--success, #16803c)"}}>✓ Nota lançada: {timing?.official_points}/200</strong>:t.excluded_at?"Excluída":total!==null?"Sugestão auditada":hasScore?"Nota inválida":"Pendente"}</td>
+       <td>{onUseSuggestion&&total!==null&&!t.excluded_at&&!launched?<button type="button" disabled={selecting!==null||busy} onClick={()=>void useSuggestion(t)}>{selecting===t.team_id?"Carregando…":"Usar sugestão"}</button>:"—"}</td>
       </tr>;
      })}</tbody>
     </table>
