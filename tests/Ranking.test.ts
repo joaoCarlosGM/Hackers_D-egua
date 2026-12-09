@@ -65,17 +65,22 @@ describe("legacy ranking: 20% assessments, 80% CTF", () => {
     const result = assessmentPointsFromRatios([6 / 8, 8 / 10, 9 / 10]);
     expect(result.average).toBeCloseTo(0.8166666667);
     expect(result.band).toBe(80);
-    expect(result.points).toBe(30);
+    expect(result.points).toBe(48);
   });
-  it("uses the rounded band over only the applied share of the 16 activities", () => {
-    expect(assessmentPointsFromRatios([1, 1, 1]).points).toBe(37.5);
+  it("uses the rounded band over only the applied share of ten activities", () => {
+    expect(assessmentPointsFromRatios([1, 1, 1]).points).toBe(60);
     expect(assessmentPointsFromRatios([1, 1, 0.8]).band).toBe(95);
-    expect(assessmentPointsFromRatios([1, 1, 0.8]).points).toBe(35.63);
+    expect(assessmentPointsFromRatios([1, 1, 0.8]).points).toBe(57);
   });
   it("treats an eligible absence as zero, and excludes unassigned future activities", () => {
-    expect(assessmentPointsFromRatios([1, 0]).points).toBe(12.5);
-    expect(assessmentPointsFromRatios([1]).points).toBe(12.5);
+    expect(assessmentPointsFromRatios([1, 0]).points).toBe(20);
+    expect(assessmentPointsFromRatios([1]).points).toBe(20);
     expect(assessmentPointsFromRatios([]).points).toBe(0);
+  });
+  it("limits the new ten-activity component to two hundred points", () => {
+    expect(assessmentPointsFromRatios(Array(10).fill(1)).points).toBe(200);
+    expect(assessmentPointsFromRatios([1,1,1,1]).points).toBe(80);
+    expect(assessmentPointsFromRatios([1,1,1,1,1,1,1,1,1,1]).average).toBe(1);
   });
   it("returns a safe nonnegative aggregate and does not mutate records", () => {
     const items = [team("A", -10, 100), team("B", 0, -10)];

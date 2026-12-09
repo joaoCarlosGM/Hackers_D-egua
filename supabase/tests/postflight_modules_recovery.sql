@@ -31,7 +31,7 @@ begin
     raise exception 'Falha: record_module_ctf não implantada';
   end if;
   for module_count in 1..3 loop
-    module_limit:=case module_count when 1 then 6 else 5 end;
+    module_limit:=case module_count when 1 then 4 else 3 end;
     select count(*) into bad_count
     from public.activity_sessions s join public.activities a on a.id=s.activity_id
     where s.module_number=module_count and not s.is_recovery and a.revision_of is null;
@@ -56,7 +56,7 @@ begin
   if exists(select 1 from public.public_leaderboard where recovery_bonus not between 0 and 30) then
     raise exception 'Falha: bônus de recuperação acima de 30';
   end if;
-  raise notice 'OK: módulos 6/5/5, uma recuperação por módulo, pontuação e tempos validados';
+  raise notice 'OK: módulos 4/3/3, uma recuperação por módulo, pontuação e tempos validados';
 end $$;
 
 select s.module_number as modulo,
