@@ -148,6 +148,28 @@ export default function Admin({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [ctfSuggestion, setCtfSuggestion] = useState<AuditedCtfSuggestion | null>(null);
+  const [ctfTeam, setCtfTeam] = useState("");
+  const [ctfModule, setCtfModule] = useState("");
+  const [ctfTiming, setCtfTiming] = useState<{total_seconds:number|null;official_points:number|null}|null>(null);
+  const [ctfTimingLoading, setCtfTimingLoading] = useState(false);
+  const [ctfTimingError, setCtfTimingError] = useState("");
+  const [ctfRefresh, setCtfRefresh] = useState(0);
+  useEffect(() => {
+    setCtfTiming(null); setCtfTimingError("");
+    if(section!=="ctf" || role!=="admin" || ctfModule!=="1" || !ctfTeam){setCtfTimingLoading(false);return;}
+    let cancelled=false;
+    setCtfTimingLoading(true);
+    void (async()=>{
+      try {
+        const rounds=await rpc<{id:string;assessment_kind:string;state:string}[]>("ctf1_staff_list_rounds");
+        const results=await Promise.all(rounds.filter(r=>r.assessment_kind==="official"&&r.state==="ended").map(r=>rpc<{team_id:string;total_seconds:number|null;official_points:number|null}[]>("ctf1_staff_challenge_results",{p_round:r.id})));
+        const matches=results.flat().filter(t=>t.team_id===ctfTeam);
+        if(!cancelled)setCtfTiming(matches.find(t=>t.official_points!=null)??matches[0]??null);
+      } catch(e){if(!cancelled)setCtfTimingError((e as Error).message);}
+      finally{if(!cancelled)setCtfTimingLoading(false);}
+    })();
+    return()=>{cancelled=true;};
+  },[section,role,ctfModule,ctfTeam,ctfRefresh]);
   const [data, setData] = useState<Data>(empty);
   const [editing, setEditing] = useState<Act | null>(null);
   const [questions, setQuestions] = useState<DraftQuestion[]>([newQuestion()]);
@@ -1552,7 +1574,7 @@ export default function Admin({
               {section === "ctf" && role !== "admin" && (
                 <p role="alert" className="card">Somente administradores podem ajustar a pontuação do CTF.</p>
               )}
-              {section === "ctf" && role === "admin" && <CtfAuditedScoresPreview onUseSuggestion={(value) => {setCtfSuggestion(value);setNotice("Sugestão carregada. Confira os valores e o tempo antes de registrar.");}} />}
+              {section === "ctf" && role === "admin" && <CtfAuditedScoresPreview key={ctfRefresh} onUseSuggestion={(value) => {setCtfTeam(value.teamId);setCtfModule("1");setCtfSuggestion(value);setNotice("Sugestão carregada. Confira os valores e o tempo antes de registrar.");}} />}
               {section === "ctf" && role === "admin" && (
                 <form
                   key={ctfSuggestion ? `${ctfSuggestion.roundId}:${ctfSuggestion.teamId}` : "manual"}
@@ -1564,6 +1586,7 @@ export default function Admin({
                     const eventId = crypto.randomUUID();
                     void action(async () => {
                       const elapsedSeconds = Number(f.get("minutes")) * 60 + Number(f.get("seconds"));
+                      if(ctfTimingLoading||ctfTimingError||ctfTiming?.official_points!=null)throw new Error("Verifique a situação do lançamento antes de registrar.");
                       if (!Number.isInteger(elapsedSeconds) || elapsedSeconds <= 0 || elapsedSeconds > 86400)
                         throw new Error("Informe o tempo real de resolução do CTF.");
                       if(ctfSuggestion&&(
@@ -1580,6 +1603,7 @@ export default function Admin({
                       });
                       form.reset();
                       setCtfSuggestion(null);
+                      setCtfTeam("");setCtfModule("");setCtfRefresh(v=>v+1);
                       setNotice(
                         "Resultado CTF do módulo registrado com tempo para desempate. Nenhuma nota pedagógica foi alterada.",
                       );
@@ -1588,11 +1612,11 @@ export default function Admin({
                 >
                   <h2>Registrar pontuação oficial por módulo</h2>
                   {ctfSuggestion&&<p role="status"><strong>Pré-preenchido da auditoria:</strong> {ctfSuggestion.teamName} · {ctfSuggestion.roundTitle} · {ctfSuggestion.score}/200 pontos. Revise o tempo, a pontuação e a justificativa antes de confirmar.</p>}
-                  {ctfSuggestion&&<button type="button" onClick={()=>setCtfSuggestion(null)}>Remover sugestão e preencher manualmente</button>}
+                  {ctfSuggestion&&<button type="button" onClick={()=>{setCtfSuggestion(null);setCtfTeam("");setCtfModule("");}}>Remover sugestão e preencher manualmente</button>}
                    <p>A prévia acima mostra somente notas auditadas da competição. O lançamento abaixo é uma operação administrativa independente; não ocorre automaticamente.</p>
                   <p className="muted">Cada módulo tem um CTF. O tempo é usado somente no desempate, sem acrescentar ou retirar pontos.</p>
                   <label>Módulo do CTF
-                    <select name="module" required defaultValue={ctfSuggestion?"1":""}>
+                    <select name="module" required value={ctfModule} onChange={e=>{setCtfModule(e.target.value);setCtfTiming(null);}}>
                       <option value="" disabled>Selecione</option>
                       <option value="1">Módulo 1 · máximo 200 pontos</option>
                       <option value="2">Módulo 2 · máximo 250 pontos</option>
@@ -1601,7 +1625,7 @@ export default function Admin({
                   </label>
                   <label>
                     Dupla
-                    <select name="team" required defaultValue={ctfSuggestion?.teamId??""}>
+                    <select name="team" required value={ctfTeam} onChange={e=>{setCtfTeam(e.target.value);setCtfTiming(null);}}>
                       <option value="">Selecione</option>
                       {visibleTeams.map((t) => (
                         <option key={t.id} value={t.id}>
@@ -1619,23 +1643,28 @@ export default function Admin({
                       required
                       min={0}
                       max={350}
-                      defaultValue={ctfSuggestion?.score}
+                      key={`points:${ctfTeam}:${ctfModule}:${ctfTiming?.official_points??"pending"}`}
+                      defaultValue={ctfTiming?.official_points??ctfSuggestion?.score}
+                      readOnly={ctfTiming?.official_points!=null}
                     />
                   </label>
                   <div className="grid">
                     <label>Tempo de resolução — minutos
-                      <input name="minutes" type="number" min={0} max={1440} step={1} required defaultValue={ctfSuggestion?.elapsedSeconds!==null&&ctfSuggestion?.elapsedSeconds!==undefined?Math.floor(ctfSuggestion.elapsedSeconds/60):0} />
+                      <input name="minutes" type="number" min={0} max={1440} step={1} required key={`min:${ctfTeam}:${ctfModule}:${ctfTiming?.total_seconds??"none"}`} defaultValue={ctfTiming?.total_seconds==null?"":Math.floor(ctfTiming.total_seconds/60)} readOnly={ctfTiming?.official_points!=null} />
                     </label>
                     <label>Tempo de resolução — segundos
-                      <input name="seconds" type="number" min={0} max={59} step={1} required defaultValue={ctfSuggestion?.elapsedSeconds!==null&&ctfSuggestion?.elapsedSeconds!==undefined?ctfSuggestion.elapsedSeconds%60:0} />
+                      <input name="seconds" type="number" min={0} max={59} step={1} required key={`sec:${ctfTeam}:${ctfModule}:${ctfTiming?.total_seconds??"none"}`} defaultValue={ctfTiming?.total_seconds==null?"":ctfTiming.total_seconds%60} readOnly={ctfTiming?.official_points!=null} />
                     </label>
                   </div>
-                  {ctfSuggestion?.elapsedSeconds===null&&<p className="muted">Tempo não comprovado: faltam flags aceitas para os três desafios. Informe manualmente o tempo verificado pelo professor.</p>}
+                  {ctfTimingLoading&&<p role="status">Consultando tempo e nota oficial…</p>}
+                  {ctfTimingError&&<p role="alert">{ctfTimingError}</p>}
+                  {ctfTiming?.official_points!=null&&<p role="status" style={{color:"var(--success, #16803c)"}}>✓ Nota já lançada: {ctfTiming.official_points}/200. Pontuação e tempo preservados.</p>}
+                  {ctfTeam&&ctfModule==="1"&&!ctfTimingLoading&&!ctfTimingError&&ctfTiming?.total_seconds==null&&<p className="muted">Sem tempo de terminal registrado. Informe apenas um tempo verificado.</p>}
                   <label>
                     Justificativa
                     <input name="reason" required maxLength={500} defaultValue={ctfSuggestion?.reason??""} />
                   </label>
-                  <button disabled={busy}>Registrar resultado do CTF</button>
+                  <button disabled={busy||ctfTimingLoading||!!ctfTimingError||ctfTiming?.official_points!=null}>Registrar resultado do CTF</button>
                 </form>
               )}
             </AdminNavigation>
