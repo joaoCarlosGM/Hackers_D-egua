@@ -11,7 +11,7 @@ function safe(value:unknown):string{
   .replace(/-pass\s+pass:\S+/gi,"[SENHA OCULTADA]")
   .replace(/(?:password|senha|token|credential)\s*[:=]\s*\S+/gi,"[CREDENCIAL OCULTADA]")
   .split("").map(c=>{const code=c.charCodeAt(0);return code<32||code===127?" ":c;}).join("");
- return s.length>1400?s.slice(0,1400)+" [texto limitado]":s;
+ return s;
 }
 function timestamp(value:string|null|undefined):string{
  if(!value)return "não registrado";
@@ -88,7 +88,14 @@ function wordWrap(s:string,max:number):string[]{
  const lines:string[]=[];
  for(const raw of text.split(/\n/)){
   let chunk="";
-  for(const word of raw.split(/\s+/)){
+  for(const token of raw.split(/\s+/)){
+   if(!token)continue;
+   let word=token;
+   while(word.length>max){
+    if(chunk){lines.push(chunk);chunk="";}
+    lines.push(word.slice(0,max));
+    word=word.slice(max);
+   }
    if(!word)continue;
    if(!chunk){chunk=word;continue;}
    if(chunk.length+word.length+1>max){lines.push(chunk);chunk=word;}
