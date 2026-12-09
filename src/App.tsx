@@ -262,7 +262,7 @@ function Leaderboard({ classes }: { classes: Class[] }) {
         </div>
       )}
       <p className="muted">
-        Atividades: pontuação histórica preservada, com acréscimos das próximas avaliações e teto de 200 pontos. CTFs: até 800 pontos. Em empate real, a dupla com menor tempo registrado nos CTFs recebe +1 ponto de desempate, respeitando o teto de 1.000. As notas individuais são privadas.
+        Atividades: 10 avaliações regulares (M1: 4, M2: 3, M3: 3), somando até 200 pontos (20%). A pontuação histórica permanece congelada; futuras atividades passam a valer até 20 pontos. CTFs: até 800 pontos. Em empate real, a dupla com menor tempo registrado nos CTFs recebe +1 ponto de desempate, respeitando o teto de 1.000. As notas individuais são privadas.
       </p>
 
     </section>
