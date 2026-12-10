@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { rpc, type Class } from "./api";
 import { splitCtfRounds, ctfRoundLabel } from "./ctfRoundHistory";
 import { classifyAuditCommands } from "./ctfAuditGrouping";
-import { downloadAuditPdf, type ExportRound } from "./ctfAuditPdf";
+import { downloadAuditPdf, type ExportRound, type InstructorFlagComparison } from "./ctfAuditPdf";
+import { flagFormattingReview } from "./ctfFlagPedagogy";
 import { calculateOfficialCtf1Total, OFFICIAL_CTF1_CAPS, type OfficialCtf1Scores } from "./ctfOfficialScoring";
 import "./ctf-official-admin.css";
 
@@ -31,6 +32,7 @@ export default function CtfOfficialAdmin({classes}:{classes:Class[]}){
  const [dashboard,setDashboard]=useState<Dashboard|null>(null);
  const [teamSelected,setTeamSelected]=useState("");
  const [audit,setAudit]=useState<Audit|null>(null);
+ const [flagComparisons,setFlagComparisons]=useState<InstructorFlagComparison[]|null>(null);
  const [scores,setScores]=useState<OfficialCtf1Scores>(zeroScores);
  const [reason,setReason]=useState("");
  const [title,setTitle]=useState("CTF 1 — Aula 7");
@@ -64,8 +66,11 @@ export default function CtfOfficialAdmin({classes}:{classes:Class[]}){
  },[]);
  const refreshAudit=useCallback(async(id:string,team:string)=>{
   if(!id||!team)return;
-  const data=await rpc<Audit>("ctf1_staff_audit_team",{p_round:id,p_team:team});
-  setAudit(data);setScores(data.score??{...zeroScores});setReason(data.score_reason??"");
+  const [data,flags]=await Promise.all([
+   rpc<Audit>("ctf1_staff_audit_team",{p_round:id,p_team:team}),
+   rpc<InstructorFlagComparison[]>("ctf1_staff_flag_comparisons",{p_round:id,p_team:team})
+  ]);
+  setAudit(data);setFlagComparisons(flags);setScores(data.score??{...zeroScores});setReason(data.score_reason??"");
  },[]);
  useEffect(()=>{void load().catch((e:Error)=>setError(e.message));},[load]);
  useEffect(()=>{
@@ -83,7 +88,7 @@ export default function CtfOfficialAdmin({classes}:{classes:Class[]}){
  const currentTeam=useMemo(()=>selectedRound?.teams.find(t=>t.team_id===teamSelected),[selectedRound,teamSelected]);
  const investigating=useMemo(()=>selectedRound?.teams.filter(t=>!t.excluded_at&&!!t.first_activity_at)??[],[selectedRound]);
  const groupedCommands=useMemo(()=>classifyAuditCommands(audit?.events??[]),[audit]);
- function closeAudit(){setTeamSelected("");setAudit(null);setScores({...zeroScores});setReason("");}
+ function closeAudit(){setTeamSelected("");setAudit(null);setFlagComparisons(null);setScores({...zeroScores});setReason("");}
  async function discardRound(id:string){
   if(busy||!id||discardTarget!==id||discardReason.trim().length<10)return;
   setBusy(true);setError("");setNotice("");
@@ -106,7 +111,11 @@ export default function CtfOfficialAdmin({classes}:{classes:Class[]}){
   try{
    // A single authorized RPC returns EVERY retained command for this round,
    // including events beyond the 1000-row limit of the interactive view.
-   const report=await rpc<ExportRound>("ctf1_staff_export_round",{p_round:selected});
+   const [report,flags]=await Promise.all([
+    rpc<ExportRound>("ctf1_staff_export_round",{p_round:selected}),
+    rpc<InstructorFlagComparison[]>("ctf1_staff_flag_comparisons",{p_round:selected,p_team:teamId??null})
+   ]);
+   report.flag_comparisons=flags;
    const teams=report.teams.filter(t=>(!teamId||t.team_id===teamId)&&(!classId||t.class_id===classId));
    if(!teams.length)throw Error("Nenhuma dupla encontrada para esta seleção.");
    const label=teamId?teams[0].public_name:(classId?teams[0].class_name:report.round.title);
@@ -137,7 +146,7 @@ export default function CtfOfficialAdmin({classes}:{classes:Class[]}){
   {!ready&&<p>Verificando disponibilidade das RPCs do CTF oficial…</p>}
   {ready&&<>
    <div className="ctf-official-toolbar">
-    <label>Rodada <select value={selected} onChange={e=>{setSelected(e.target.value);setTeamSelected("");setAudit(null);setDiscardTarget("");setDiscardReason("");}}>
+    <label>Rodada <select value={selected} onChange={e=>{setSelected(e.target.value);setTeamSelected("");setAudit(null);setFlagComparisons(null);setDiscardTarget("");setDiscardReason("");}}>
      <option value="">Selecionar rodada</option>
      {currentRounds.length>0&&<optgroup label="Preparadas ou em andamento">{currentRounds.map(r=><option key={r.id} value={r.id}>{r.title} · {r.assessment_kind==="official"?"OFICIAL":"TESTE"} · {ctfRoundLabel(r,clock+timeDelta)}</option>)}</optgroup>}
      {historicalRounds.length>0&&<optgroup label="Histórico de CTFs">{historicalRounds.map(r=><option key={r.id} value={r.id}>{r.title} · {r.assessment_kind==="official"?"OFICIAL":"TESTE"} · finalizado</option>)}</optgroup>}
@@ -284,10 +293,16 @@ export default function CtfOfficialAdmin({classes}:{classes:Class[]}){
        {[1,2,3].map(n=>{const item=currentTeam.challenge_times?.find(c=>c.challenge===n);return <tr key={n}><td>Desafio {n}</td><td>{item?"Entregue":"Pendente"}</td><td>{!item?"—":item.flag_accepted===true?"Correta":item.flag_accepted===false?"Incorreta":"Não verificada"}</td><td>{duration(item?.seconds)}</td></tr>;})}
       </tbody></table></div><p><strong>Tempo total da dupla: {duration(currentTeam.total_seconds)}</strong> <small>{currentTeam.time_source==="completed_writeups"?"(tempo anterior preservado)":currentTeam.time_source==="last_command"?"(entre primeiro e último comando registrado)":"(sem registro suficiente)"}</small></p>
      </details>
-     <details><summary>Validação de flags e evidências</summary><div className="ctf-official-scroll">
-      {audit.submissions.map((s,i)=><p key={i}>D{s.challenge}: {s.accepted?"Flag correta":"Flag incorreta"} · {new Date(s.submitted_at).toLocaleString("pt-BR")}</p>)}
-      {audit.submissions.length===0&&<p>Nenhuma flag submetida.</p>}
-     </div></details>
+     <details><summary>Flags geradas e submetidas — exclusivo para instrutores</summary>
+      <p className="ctf-official-footnote">Comparação da resposta esperada com o texto exato da tentativa. O servidor preserva a entrada original apenas para novas submissões; registros antigos não podem ser reconstruídos a partir do resultado correto/incorreto.</p>
+      <div className="ctf-official-table-wrap"><table><thead><tr><th>Desafio</th><th>Flag esperada</th><th>Flag submetida</th><th>Validação</th></tr></thead><tbody>
+      {(flagComparisons??[]).flatMap(d=>d.attempts.length?d.attempts.map((a,i)=><tr key={d.challenge+"-"+i}>
+       <td>D{d.challenge}</td><td><code>{d.expected_flag}</code></td>
+       <td><code>{a.submitted_flag??"Não armazenada (registro antigo)"}</code></td>
+       <td>{a.accepted?"Correta":"Rejeitada"}{a.record_state==="legacy_unavailable"?" · legado":""}{!a.accepted&&flagFormattingReview(d.expected_flag,a.submitted_flag)==="format_only"&&<small> · Possível diferença de apresentação: revisar sem desconto automático.</small>}</td>
+      </tr>):[<tr key={"none-"+d.challenge}><td>D{d.challenge}</td><td><code>{d.expected_flag}</code></td><td>Sem envio</td><td>—</td></tr>])}
+      </tbody></table></div>
+     </details>
      <details><summary>Write-ups salvos</summary>
       {[1,2,3].map(n=><div key={n}><h5>Desafio {n}</h5>
        <pre>{JSON.stringify(audit.writeups[String(n)]??{},null,2)}</pre></div>)}
