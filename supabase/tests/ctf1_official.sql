@@ -457,4 +457,37 @@ select test_ctf1.denied($q$select public.ctf1_staff_export_round(
  'non-staff cannot export private audit');
 reset role;
 
+-- Instructor access to exact flag evidence and historical-safe nulls.
+select test_ctf1.ok((select count(*)>=1 from app_private.ctf1_flag_evidence e
+  where e.round_id=(select v::uuid from test_ctf1.state where k='round')
+  and e.submitted_flag=(select v from test_ctf1.state where k='correct1')),
+ 'new submissions store exact student text privately');
+select test_ctf1.ok((select count(*)>=1 from app_private.ctf1_flag_evidence e
+  where e.round_id=(select v::uuid from test_ctf1.state where k='round')
+  and e.submitted_flag<>e.expected_flag),
+ 'incorrect attempts retain the raw submitted value without changing acceptance');
+set local role anon;
+select test_ctf1.denied($q$select public.ctf1_staff_flag_comparisons(
+ (select v::uuid from test_ctf1.state where k='round'),null)$q$,
+ 'anonymous cannot read generated or submitted flags');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000192',true);
+select test_ctf1.denied($q$select public.ctf1_staff_flag_comparisons(
+ (select v::uuid from test_ctf1.state where k='round'),null)$q$,
+ 'non-instructor cannot read generated or submitted flags');
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000191',true);
+select test_ctf1.ok((select count(*)=3 from jsonb_array_elements(
+ public.ctf1_staff_flag_comparisons(
+ (select v::uuid from test_ctf1.state where k='round'),
+ (select ((v::jsonb)->>'team_id')::uuid from test_ctf1.state where k='team1')))),
+ 'instructor sees three generated flags for the selected team');
+select test_ctf1.ok((select count(*)>=1 from jsonb_array_elements(
+ public.ctf1_staff_flag_comparisons(
+ (select v::uuid from test_ctf1.state where k='round'),
+ (select ((v::jsonb)->>'team_id')::uuid from test_ctf1.state where k='team1'))) x,
+ lateral jsonb_array_elements(x->'attempts') a
+ where a->>'record_state'='exact' and a->>'submitted_flag' is not null),
+ 'instructor view includes exact submitted text');
+reset role;
+
 rollback;
