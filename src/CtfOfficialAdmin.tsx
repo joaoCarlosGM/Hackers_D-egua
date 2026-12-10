@@ -3,6 +3,7 @@ import { rpc, type Class } from "./api";
 import { splitCtfRounds, ctfRoundLabel } from "./ctfRoundHistory";
 import { classifyAuditCommands } from "./ctfAuditGrouping";
 import { downloadAuditPdf, type ExportRound, type InstructorFlagComparison } from "./ctfAuditPdf";
+import { flagFormattingReview } from "./ctfFlagPedagogy";
 import { calculateOfficialCtf1Total, OFFICIAL_CTF1_CAPS, type OfficialCtf1Scores } from "./ctfOfficialScoring";
 import "./ctf-official-admin.css";
 
@@ -298,7 +299,7 @@ export default function CtfOfficialAdmin({classes}:{classes:Class[]}){
       {(flagComparisons??[]).flatMap(d=>d.attempts.length?d.attempts.map((a,i)=><tr key={d.challenge+"-"+i}>
        <td>D{d.challenge}</td><td><code>{d.expected_flag}</code></td>
        <td><code>{a.submitted_flag??"Não armazenada (registro antigo)"}</code></td>
-       <td>{a.accepted?"Correta":"Rejeitada"}{a.record_state==="legacy_unavailable"?" · legado":""}</td>
+       <td>{a.accepted?"Correta":"Rejeitada"}{a.record_state==="legacy_unavailable"?" · legado":""}{!a.accepted&&flagFormattingReview(d.expected_flag,a.submitted_flag)==="format_only"&&<small> · Possível diferença de apresentação: revisar sem desconto automático.</small>}</td>
       </tr>):[<tr key={"none-"+d.challenge}><td>D{d.challenge}</td><td><code>{d.expected_flag}</code></td><td>Sem envio</td><td>—</td></tr>])}
       </tbody></table></div>
      </details>
