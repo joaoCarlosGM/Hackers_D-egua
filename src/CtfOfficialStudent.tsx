@@ -228,7 +228,7 @@ export default function CtfOfficialStudent({token,name}:Props){
   setLoading(true);setError("");
   try{
    const result=await rpc<{accepted:boolean;completed:number[];next_challenge:number|null}>("ctf1_student_complete_challenge",
-    {p_token:token,p_round:selected,p_challenge:target+1,p_flag:flag.trim(),p_content:current});
+    {p_token:token,p_round:selected,p_challenge:target+1,p_flag:flag,p_content:current});
    const done=(result.completed??[]).map(n=>n-1);
    setCompleted(done);
    if(result.accepted)setCorrectFlags(previous=>previous.includes(target)?previous:[...previous,target]);
