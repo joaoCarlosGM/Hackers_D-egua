@@ -1,10 +1,14 @@
 import { classifyAuditCommands, type AuditEvent } from "./ctfAuditGrouping";
 
+export type InstructorFlagComparison={
+ team_id:string;team_name:string;challenge:number;expected_flag:string;
+ attempts:{submission_id:number;submitted_flag:string|null;accepted:boolean;submitted_at:string;record_state:"exact"|"legacy_unavailable"}[];
+};
 export type ExportSubmission={challenge:number;accepted:boolean;submitted_at:string};
 export type ExportWriteup={challenge:number;content:Record<string,unknown>;submitted_at:string;flag_accepted:boolean|null};
 export type ExportTime={total_seconds:number|null;time_source:"completed_writeups"|"last_command"|"unavailable";first_command_at:string|null;last_command_at:string|null;delivered:number[];correct:number[];challenge_times:{challenge:number;seconds:number|null;started_at:string|null;submitted_at:string;flag_accepted:boolean|null}[]};
 export type ExportTeam={team_id:string;public_name:string;class_id:string;class_name:string;excluded_at:string|null;score:Record<string,number>|null;score_reason:string|null;audited_at:string|null;time:ExportTime|null;submissions:ExportSubmission[];writeups:ExportWriteup[];events:AuditEvent[]};
-export type ExportRound={round:{id:string;title:string;assessment_kind:string;state:string;started_at:string|null;ends_at:string|null;exported_at:string};teams:ExportTeam[]};
+export type ExportRound={round:{id:string;title:string;assessment_kind:string;state:string;started_at:string|null;ends_at:string|null;exported_at:string};teams:ExportTeam[];flag_comparisons?:InstructorFlagComparison[]};
 
 function safe(value:unknown):string{
  const s=String(value??"").replace(/FLAG\{[^}]*\}/gi,"[FLAG OCULTADA]")
@@ -27,6 +31,8 @@ type Line={text:string;bold?:boolean;gap?:number};
 function linesForTeam(team:ExportTeam,round:ExportRound):Line[]{
  const lines:Line[]=[];
  const add=(text:string,bold=false,gap=0)=>lines.push({text:safe(text),bold,gap});
+ // Instructor-only report: flags MUST NOT pass through the student-facing redactor.
+ const addStaffFlag=(text:string)=>lines.push({text});
  add("DUPLA: "+team.public_name,true,12);
  add("Turma: "+team.class_name+" | Rodada: "+round.round.title);
  add("ID da dupla: "+team.team_id+" | ID da rodada: "+round.round.id);
@@ -45,7 +51,18 @@ function linesForTeam(team:ExportTeam,round:ExportRound):Line[]{
  add("TENTATIVAS DE FLAGS — CORRETAS E INCORRETAS",true,12);
  if(!team.submissions.length)add("Nenhuma flag submetida.");
  for(const s of team.submissions)add("D"+s.challenge+" | "+timestamp(s.submitted_at)+" | "+(s.accepted?"CORRETA":"INCORRETA"));
- add("Observação: o texto das flags submetidas não foi armazenado historicamente; o relatório registra a validação real.");
+ add("FLAGS GERADAS E TEXTO SUBMETIDO — USO RESTRITO DA EQUIPE PEDAGÓGICA",true,12);
+ for(const item of (round.flag_comparisons??[]).filter(x=>x.team_id===team.team_id)){
+  add("Desafio "+item.challenge+" — resposta esperada:",true,5);
+  addStaffFlag(item.expected_flag);
+  if(item.attempts.length===0)add("Nenhuma flag foi submetida.");
+  for(const attempt of item.attempts){
+   add("Envio em "+timestamp(attempt.submitted_at)+": "+(attempt.accepted?"validado":"rejeitado"));
+   if(attempt.record_state==="exact"&&attempt.submitted_flag!==null)addStaffFlag("Texto submetido: "+attempt.submitted_flag);
+   else add("Texto submetido: indisponível no registro histórico.");
+  }
+ }
+ if(!round.flag_comparisons?.length)add("Comparação não incluída neste relatório.");
  add("WRITE-UPS POR DESAFIO",true,12);
  for(let n=1;n<=3;n++){
   const w=team.writeups.find(x=>x.challenge===n);
@@ -164,8 +181,9 @@ export function buildAuditPdf(report:ExportRound,teams:ExportTeam[]):Uint8Array{
   {text:"Início: "+timestamp(report.round.started_at)+" | Encerramento: "+timestamp(report.round.ends_at)},
   {text:"Extração do servidor: "+timestamp(report.round.exported_at)+" | Total de duplas: "+selected.length},
   {text:"Fonte: auditoria do Supabase, registros de comandos e validação de flags."},
-  {text:"Relatório confidencial. Comandos registrados são telemetria do navegador; a confirmação das flags é feita pelo servidor."},
-  {text:"Os valores de flags incorretas não foram armazenados. São exibidos os resultados e horários de validação."}
+  {text:"CONFIDENCIAL - EXCLUSIVO PARA INSTRUTORES. Contém respostas esperadas de desafios."},
+  {text:"Comandos registrados são telemetria do navegador; flags são verificadas pelo servidor."},
+  {text:"Respostas antigas não gravadas continuam indisponíveis; não inferir pela redação do write-up."}
  ];
  for(const t of selected)lines.push(...linesForTeam(t,report));
  return pdfBytes(lines,selected.length===1?"Auditoria individual - "+selected[0].public_name:"Auditoria completa - "+report.round.title);
