@@ -1,10 +1,14 @@
 name: Supabase Activity and Health Check
-# Read-only application requests. Not a guarantee against Free-plan pausing.
+# Read-only monitoring of the production Data API. Not a guarantee against Free-plan pausing.
 on:
   schedule:
-    # Even-numbered days of each month at 12:17 UTC (09:17 Belem).
-    - cron: '17 12 */2 * *'
+    # Daily at 08:17, 14:17 and 20:17 America/Fortaleza (UTC-3).
+    - cron: '17 11,17,23 * * *'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/supabase-activity-healthcheck.yml'
 
 permissions:
   contents: read
@@ -21,31 +25,77 @@ jobs:
     env:
       SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
       SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+      EXPECTED_SUPABASE_URL: https://oijofboslsvtvmoeleaq.supabase.co
     steps:
-      - name: Verify real public database reads without altering student data
+      - name: Verify production public database read and response
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "${SUPABASE_URL}" || -z "${SUPABASE_PUBLISHABLE_KEY}" ]]; then
-            echo "::error::Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY as repository Actions variables."
+          if [[ "${SUPABASE_URL%/}" != "${EXPECTED_SUPABASE_URL}" ]]; then
+            echo "::error::VITE_SUPABASE_URL does not match the production Hackers project."
             exit 1
           fi
-          # Read only a public leaderboard identifier; suppress result data.
-          # Three requests can test availability but cannot guarantee pausing prevention.
-          for i in 1 2 3; do
-            code=$(curl --silent --show-error --location --retry 2 --retry-delay 3 \
-              --output /dev/null --write-out '%{http_code}' \
-              --max-time 20 \
-              --get "${SUPABASE_URL%/}/rest/v1/public_leaderboard" \
-              --data-urlencode 'select=team_id' \
-              --data-urlencode 'limit=1' \
-              --header "apikey: ${SUPABASE_PUBLISHABLE_KEY}" \
-              --header 'Accept: application/json')
-            if [[ "$code" != "200" ]]; then
-              echo "::error::Supabase public database read failed (HTTP $code)."
-              exit 1
-            fi
-            echo "Supabase public database check $i/3: HTTP $code"
-            if [[ "$i" -lt 3 ]]; then sleep 2; fi
-          done
-          echo "Read-only Supabase API checks successful."
+          if [[ -z "${SUPABASE_PUBLISHABLE_KEY}" ]]; then
+            echo "::error::Set VITE_SUPABASE_PUBLISHABLE_KEY as a repository Actions variable."
+            exit 1
+          fi
+
+          # Only a publishable key or legacy anon JWT is acceptable.
+          headers=(--header "apikey: ${SUPABASE_PUBLISHABLE_KEY}" --header 'Accept: application/json')
+          case "${SUPABASE_PUBLISHABLE_KEY}" in
+            sb_publishable_*) ;;
+            eyJ*)
+              python3 - <<'PY'
+          import os, base64, json
+          try:
+              payload = os.environ["SUPABASE_PUBLISHABLE_KEY"].split(".")[1]
+              claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+              if claims.get("role") != "anon":
+                  raise ValueError("not anon")
+          except Exception:
+              raise SystemExit("Only a legacy anon key is allowed.")
+          PY
+              headers+=(--header "Authorization: Bearer ${SUPABASE_PUBLISHABLE_KEY}")
+              ;;
+            *) echo "::error::Only a publishable key or legacy anon key is allowed."; exit 1 ;;
+          esac
+
+          # A real, bounded, read-only request. Never log response data or student identifiers.
+          body=$(mktemp)
+          trap 'rm -f "$body"' EXIT
+          if ! result=$(curl --silent --show-error --retry 2 --retry-delay 3 \
+              --connect-timeout 8 --max-time 20 --output "$body" \
+              --write-out '%{http_code} %{time_total}' --get \
+              "${EXPECTED_SUPABASE_URL}/rest/v1/public_leaderboard" \
+              --data-urlencode 'select=team_id' --data-urlencode 'limit=1' \
+              "${headers[@]}" --user-agent 'Hackers-HealthCheck/2.0'); then
+            echo "::error::Supabase API transport failed."
+            exit 1
+          fi
+          read -r code seconds <<< "$result"
+          if [[ "$code" != "200" ]]; then
+            echo "::error::Supabase public database read failed (HTTP $code)."
+            exit 1
+          fi
+
+          python3 - "$body" <<'PY'
+          import json, sys
+          try:
+              with open(sys.argv[1], encoding="utf-8") as response:
+                  rows = json.load(response)
+              if not isinstance(rows, list) or len(rows) > 1:
+                  raise ValueError("unexpected response")
+              if any(not isinstance(row, dict) or "team_id" not in row for row in rows):
+                  raise ValueError("unexpected schema")
+          except Exception:
+              raise SystemExit("Invalid public leaderboard JSON response.")
+          PY
+          echo "Production Supabase public API: HTTP $code; valid JSON; ${seconds}s."
+          echo "No data was modified."
+          {
+            echo '### Supabase production health check'
+            echo "- HTTP: $code"
+            echo "- Response: valid public leaderboard JSON"
+            echo "- Latency: ${seconds}s"
+            echo '- Operation: read-only'
+          } >> "$GITHUB_STEP_SUMMARY"
