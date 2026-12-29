@@ -1,0 +1,51 @@
+name: Supabase Activity and Health Check
+# Read-only application requests. Not a guarantee against Free-plan pausing.
+on:
+  schedule:
+    # Even-numbered days of each month at 12:17 UTC (09:17 Belem).
+    - cron: '17 12 */2 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-activity-healthcheck
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Read-only Supabase health check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+    steps:
+      - name: Verify real public database reads without altering student data
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${SUPABASE_URL}" || -z "${SUPABASE_PUBLISHABLE_KEY}" ]]; then
+            echo "::error::Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY as repository Actions variables."
+            exit 1
+          fi
+          # Read only a public leaderboard identifier; suppress result data.
+          # Three requests can test availability but cannot guarantee pausing prevention.
+          for i in 1 2 3; do
+            code=$(curl --silent --show-error --location --retry 2 --retry-delay 3 \
+              --output /dev/null --write-out '%{http_code}' \
+              --max-time 20 \
+              --get "${SUPABASE_URL%/}/rest/v1/public_leaderboard" \
+              --data-urlencode 'select=team_id' \
+              --data-urlencode 'limit=1' \
+              --header "apikey: ${SUPABASE_PUBLISHABLE_KEY}" \
+              --header 'Accept: application/json')
+            if [[ "$code" != "200" ]]; then
+              echo "::error::Supabase public database read failed (HTTP $code)."
+              exit 1
+            fi
+            echo "Supabase public database check $i/3: HTTP $code"
+            if [[ "$i" -lt 3 ]]; then sleep 2; fi
+          done
+          echo "Read-only Supabase API checks successful."
